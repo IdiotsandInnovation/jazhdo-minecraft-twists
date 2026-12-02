@@ -27,6 +27,7 @@ public class Main {
         // EventListener listener = new EventListener(this);
         // NeoForge.EVENT_BUS.register(listener);
         // modEventBus.register(listener);
+        EventListener.ATTACHMENT_TYPES.register(modEventBus);
 
         // Register our mod's ModConfigSpec so that FML can create and load the config file for us
         modContainer.registerConfig(ModConfig.Type.LOCAL, Config.SPEC);
