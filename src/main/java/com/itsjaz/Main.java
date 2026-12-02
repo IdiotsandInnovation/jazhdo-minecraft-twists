@@ -24,7 +24,9 @@ public class Main {
     // The constructor for the mod class is the first code that is run when your mod is loaded.
     // FML will recognize some parameter types like IEventBus or ModContainer and pass them in automatically.
     public Main(IEventBus modEventBus, ModContainer modContainer) {
-        NeoForge.EVENT_BUS.register(new EventListener(this));
+        // EventListener listener = new EventListener(this);
+        // NeoForge.EVENT_BUS.register(listener);
+        // modEventBus.register(listener);
 
         // Register our mod's ModConfigSpec so that FML can create and load the config file for us
         modContainer.registerConfig(ModConfig.Type.LOCAL, Config.SPEC);
