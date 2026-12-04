@@ -1,5 +1,7 @@
 package com.itsjaz;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Supplier;
@@ -8,9 +10,12 @@ import com.google.common.collect.ImmutableSet;
 import com.itsjaz.Config.Goal;
 import com.mojang.serialization.Codec;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
@@ -19,9 +24,11 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.BaseCoralWallFanBlock;
@@ -41,6 +48,7 @@ import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
@@ -53,7 +61,14 @@ public class EventListener {
     private static boolean randomChunksBlocksGenerated = false;
     private static ImmutableSet<BlockState> allPossibleBlockStates;
     private static final ImmutableSet<Block> allPossibleBlockStatesBlacklist = ImmutableSet.of(Blocks.SPAWNER, Blocks.LADDER, Blocks.SMALL_AMETHYST_BUD, Blocks.SNOW, Blocks.LILY_PAD, Blocks.MEDIUM_AMETHYST_BUD, Blocks.LARGE_AMETHYST_BUD, Blocks.AMETHYST_CLUSTER, Blocks.CHORUS_FLOWER,
-                Blocks.CHORUS_PLANT, Blocks.CACTUS, Blocks.PISTON_HEAD, Blocks.BAMBOO, Blocks.COMPARATOR, Blocks.REPEATER, Blocks.AZALEA, Blocks.SHELF_MUSHROOM);
+                Blocks.CHORUS_PLANT, Blocks.CACTUS, Blocks.PISTON_HEAD, Blocks.BAMBOO, Blocks.COMPARATOR, Blocks.REPEATER, Blocks.AZALEA, Blocks.SHELF_MUSHROOM, Blocks.FLOWERING_AZALEA, Blocks.SCAFFOLDING, Blocks.PALE_MOSS_CARPET, Blocks.COCOA, Blocks.BIG_DRIPLEAF, Blocks.BIG_DRIPLEAF_STEM,
+                Blocks.SMALL_DRIPLEAF, Blocks.SEA_PICKLE);
+    private record XYZLocation(double x, double y, double z) {
+        XYZLocation(ServerPlayer player) {
+            this(player.getX(), player.getY(), player.getZ());
+        }
+    }
+    private static HashMap<String, XYZLocation> previousTickPlayerLocations = new HashMap<>();
 
     @SubscribeEvent
     public static void onServerStarting(ServerStartingEvent event) {
@@ -112,20 +127,43 @@ public class EventListener {
     public static BlockState getRandomBlock() {
         return (BlockState) allPossibleBlockStates.toArray()[random.nextInt(0, allPossibleBlockStates.size())];
     }
+    private static <T> T getRandom(List<T> list) {
+        if (list.isEmpty()) throw new IllegalArgumentException("A list has to have more than one element to be able to have a random value selected from it.");
+        return list.get(random.nextInt(0, list.size()));
+    }
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
+        // Check thread
         if (event.getEntity() instanceof ServerPlayer player) {
             if (Config.FLOOR_IS_HELD_BLOCK.isTrue()) {
                 ItemStack item = player.getMainHandItem();
-                if (item.isEmpty()) return;
-                if (item.getItem() instanceof BlockItem blockItem) {
+                if (!item.isEmpty() && item.getItem() instanceof BlockItem blockItem) {
                     BlockState blockState = blockItem.getBlock().defaultBlockState();
                     if (allPossibleBlockStates.contains(blockState)) player.level().setBlock(player.blockPosition().below(), blockState, Block.UPDATE_ALL);
                 }
             }
+            if (Config.WALKING_ENCHANTS_ITEMS.isTrue() && previousTickPlayerLocations.containsKey(player.getName().getString()) && !previousTickPlayerLocations.get(player.getName().getString()).equals(new XYZLocation(player))) {
+                Inventory inv = player.getInventory();
+                List<Integer> slots = new ArrayList<>();
+                for (int i = 0; i < inv.getContainerSize(); i++) if (!inv.getItem(i).isEmpty()) slots.add(i);
+                if (!slots.isEmpty()) {
+                    ItemStack item = inv.getItem(getRandom(slots));
+                    List<Holder.Reference<Enchantment>> enchantments = player.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).listElements().toList();
+                    if (!enchantments.isEmpty()) {
+                        Holder<Enchantment> enchantment = getRandom(enchantments);
+                        item.enchant(enchantment, item.getEnchantmentLevel(enchantment) + 1);
+                    }
+                }
+            }
             if (Config.GOAL.get() == Goal.DIAMONDS && player.tickCount == 0 && player.getInventory().contains(new ItemStack(Items.DIAMOND))) reachedGoal(player);
         }
+    }
+
+    @SubscribeEvent 
+    public static void onServerTick(ServerTickEvent.Post event) {
+        previousTickPlayerLocations = new HashMap<String, XYZLocation>();
+        for (ServerPlayer p : event.getServer().getPlayerList().getPlayers()) previousTickPlayerLocations.put(p.getName().getString(), new XYZLocation(p));
     }
 
     @SubscribeEvent 
