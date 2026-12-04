@@ -1,0 +1,18 @@
+{
+    "minecrafttwists.configuration.twists": "Twists",
+    "minecrafttwists.configuration.twists.tooltip": "Settings related to the twists included with this mod",
+    "minecrafttwists.configuration.twists.random_chunks": "Random Chunks",
+    "minecrafttwists.configuration.twists.random_chunks.tooltip": "Each chunk will randomize when stepped in",
+    "minecrafttwists.configuration.twists.single_crafting_recipes": "Single-Use Crafting Recipes",
+    "minecrafttwists.configuration.twists.single_crafting_recipes.tooltip": "All crafting recipes can only be used once",
+    "minecrafttwists.configuration.twists.floor_is_held_block": "Floor is Held Block",
+    "minecrafttwists.configuration.twists.floor_is_held_block.tooltip": "The floor becomes whatever you're holding in your main hand",
+    "minecrafttwists.configuration.twists.walking_enchants_items": "Walking Enchants Items",
+    "minecrafttwists.configuration.twists.walking_enchants_items.tooltip": "Walking enchants a random item in your inventory, armor slots or offhand",
+    "minecrafttwists.configuration.goal": "Goal",
+    "minecrafttwists.configuration.goal.tooltip": "Settings related to the end goal of the challenge",
+    "minecrafttwists.configuration.goal.goal": "Goal",
+    "minecrafttwists.configuration.goal.goal.tooltip": "The goal of the challenge",
+    "minecrafttwists.configuration.goal.win_text": "Win Text",
+    "minecrafttwists.configuration.goal.win_text.tooltip": "What is displayed after winning"
+}

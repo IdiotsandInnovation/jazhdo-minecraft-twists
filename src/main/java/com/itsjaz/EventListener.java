@@ -5,16 +5,23 @@ import java.util.Random;
 import java.util.function.Supplier;
 
 import com.google.common.collect.ImmutableSet;
+import com.itsjaz.Config.Goal;
 import com.mojang.serialization.Codec;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.BaseCoralWallFanBlock;
@@ -30,6 +37,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.attachment.AttachmentType;
+import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -45,7 +53,7 @@ public class EventListener {
     private static boolean randomChunksBlocksGenerated = false;
     private static ImmutableSet<BlockState> allPossibleBlockStates;
     private static final ImmutableSet<Block> allPossibleBlockStatesBlacklist = ImmutableSet.of(Blocks.SPAWNER, Blocks.LADDER, Blocks.SMALL_AMETHYST_BUD, Blocks.SNOW, Blocks.LILY_PAD, Blocks.MEDIUM_AMETHYST_BUD, Blocks.LARGE_AMETHYST_BUD, Blocks.AMETHYST_CLUSTER, Blocks.CHORUS_FLOWER,
-                Blocks.CHORUS_PLANT, Blocks.CACTUS, Blocks.PISTON_HEAD, Blocks.BAMBOO, Blocks.COMPARATOR, Blocks.REPEATER, Blocks.AZALEA);
+                Blocks.CHORUS_PLANT, Blocks.CACTUS, Blocks.PISTON_HEAD, Blocks.BAMBOO, Blocks.COMPARATOR, Blocks.REPEATER, Blocks.AZALEA, Blocks.SHELF_MUSHROOM);
 
     @SubscribeEvent
     public static void onServerStarting(ServerStartingEvent event) {
@@ -107,14 +115,39 @@ public class EventListener {
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
-        if (Config.FLOOR_IS_HELD_BLOCK.isTrue() && event.getEntity() instanceof ServerPlayer player) {
-            ItemStack item = player.getMainHandItem();
-            if (item.isEmpty()) return;
-            if (item.getItem() instanceof BlockItem blockItem) {
-                BlockState blockState = blockItem.getBlock().defaultBlockState();
-                if (allPossibleBlockStates.contains(blockState)) player.level().setBlock(player.blockPosition().below(), blockState, Block.UPDATE_ALL);
+        if (event.getEntity() instanceof ServerPlayer player) {
+            if (Config.FLOOR_IS_HELD_BLOCK.isTrue()) {
+                ItemStack item = player.getMainHandItem();
+                if (item.isEmpty()) return;
+                if (item.getItem() instanceof BlockItem blockItem) {
+                    BlockState blockState = blockItem.getBlock().defaultBlockState();
+                    if (allPossibleBlockStates.contains(blockState)) player.level().setBlock(player.blockPosition().below(), blockState, Block.UPDATE_ALL);
+                }
+            }
+            if (Config.GOAL.get() == Goal.DIAMONDS && player.tickCount == 0 && player.getInventory().contains(new ItemStack(Items.DIAMOND))) reachedGoal(player);
+        }
+    }
+
+    @SubscribeEvent 
+    public static void onAdvancementEarn(AdvancementEvent.AdvancementEarnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            Identifier id = event.getAdvancement().id();
+            switch (Config.GOAL.get()) {
+                case Config.Goal.GAME_END -> {
+                    if (id == Identifier.withDefaultNamespace("end/kill_dragon") || id == Identifier.withDefaultNamespace("end/respawn_dragon")) reachedGoal(player);
+                }
+                case Config.Goal.DIAMONDS -> {
+                    if (id == Identifier.withDefaultNamespace("story/mine_diamond")) reachedGoal(player);
+                }
             }
         }
+    }
+
+    public static void reachedGoal(ServerPlayer player) {
+        player.connection.send(new ClientboundSetTitlesAnimationPacket(10, 70, 20));
+        Config.WinText winText = Config.WIN_TEXT.get();
+        player.connection.send(new ClientboundSetSubtitleTextPacket(winText.getSecondary() == null ? Component.empty() : Component.literal("")));
+        player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(winText.getText())));
     }
 
     @SubscribeEvent
