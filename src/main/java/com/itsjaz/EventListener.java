@@ -1,15 +1,19 @@
 package com.itsjaz;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.google.common.collect.ImmutableSet;
 import com.itsjaz.Config.Goal;
 import com.mojang.serialization.Codec;
 
+import io.netty.buffer.ByteBufConvertible;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
@@ -17,6 +21,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
@@ -28,6 +33,11 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.RecipeMap;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -57,7 +67,11 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 public class EventListener {
     private static final Random random = new Random();
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, Main.MODID);
-    private static final Supplier<AttachmentType<Boolean>> RANDOM_CHUNKS_DATA = ATTACHMENT_TYPES.register("random_chunks_data", () -> AttachmentType.builder(() -> false).serialize(Codec.BOOL.fieldOf("random_chunks_data")).build());
+    private static final Supplier<AttachmentType<Boolean>> RANDOM_CHUNKS_DATA = ATTACHMENT_TYPES.register("random_chunks_data", () -> AttachmentType.builder(() -> false).serialize(Codec.BOOL.fieldOf("random_chunks_data")).copyOnDeath().build());
+    public  static final Supplier<AttachmentType<List<String>>> PLAYER_USED_RECIPES = ATTACHMENT_TYPES.register(
+        "player_used_recipes",
+        () -> AttachmentType.builder(() -> (List<String>) new ArrayList<String>()).serialize(Codec.list(Codec.STRING).fieldOf("player_used_recipes")).sync(ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list())).build()
+    );
     private static boolean randomChunksBlocksGenerated = false;
     private static ImmutableSet<BlockState> allPossibleBlockStates;
     private static final ImmutableSet<Block> allPossibleBlockStatesBlacklist = ImmutableSet.of(Blocks.SPAWNER, Blocks.LADDER, Blocks.SMALL_AMETHYST_BUD, Blocks.SNOW, Blocks.LILY_PAD, Blocks.MEDIUM_AMETHYST_BUD, Blocks.LARGE_AMETHYST_BUD, Blocks.AMETHYST_CLUSTER, Blocks.CHORUS_FLOWER,
@@ -86,13 +100,38 @@ public class EventListener {
             
             allPossibleBlockStates = ImmutableSet.copyOf(allPossibleBlocks);
         }
+
+        RecipeManager recipeManager = event.getServer().getRecipeManager();
+        List<RecipeHolder<?>> newRecipes = new ArrayList<>();
+        for (RecipeHolder<CraftingRecipe> holder : recipeManager.recipeMap().byType(RecipeType.CRAFTING)) newRecipes.add(new RecipeHolder<CraftingRecipe>(holder.id(), new RecipeWrapper(holder.value())));
+        RecipeMap newRecipeMap = RecipeMap.createClient(newRecipes);
+        try {
+            Field recipesField = RecipeManager.class.getDeclaredField("recipes");
+            recipesField.setAccessible(true);
+            recipesField.set(recipeManager, newRecipeMap);
+            recipeManager.finalizeRecipeLoading(event.getServer().getWorldData().enabledFeatures());
+        } catch (NoSuchFieldException | IllegalAccessException | IllegalArgumentException ex) {
+            ex.printStackTrace();
+            Main.LOGGER.error("Failed to replace recipes. Error: {}", ex.getMessage());
+        }
     }
 
     @SubscribeEvent 
-    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) { 
-        if (event.getEntity() instanceof ServerPlayer player) {
-            // main.setupPlayerForConfig(player);
+    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {}
+
+    @SubscribeEvent 
+    public static void onPlayerCraft(PlayerEvent.ItemCraftedEvent event) {
+        if (Config.SINGLE_CRAFTING_RECIPES.isTrue() && event.getEntity() instanceof ServerPlayer player) {
+            List<String> usedRecipes = new ArrayList<>(player.getData(PLAYER_USED_RECIPES));
+            usedRecipes.add(BuiltInRegistries.ITEM.getKey(event.getCrafting().getItem()).toString());
+            player.setData(PLAYER_USED_RECIPES, usedRecipes);
+            Main.LOGGER.info("Player crafted recipes: {}", list2String(player.getData(PLAYER_USED_RECIPES), i -> i));
         }
+    }
+    private static <T> String list2String(List<T> i, Function<T, String> get) {
+        String o = "";
+        for (T a : i) o += get.apply(a) + ", ";
+        return "{" + o.substring(0, o.length() - 2) + "}";
     }
 
     @SubscribeEvent
