@@ -1,5 +1,6 @@
 package com.itsjaz;
 
+import java.awt.Color;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -21,6 +22,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
@@ -125,14 +127,13 @@ public class EventListener {
             List<String> usedRecipes = new ArrayList<>(player.getData(PLAYER_USED_RECIPES));
             usedRecipes.add(BuiltInRegistries.ITEM.getKey(event.getCrafting().getItem()).toString());
             player.setData(PLAYER_USED_RECIPES, usedRecipes);
-            Main.LOGGER.info("Player crafted recipes: {}", list2String(player.getData(PLAYER_USED_RECIPES), i -> i));
         }
     }
-    private static <T> String list2String(List<T> i, Function<T, String> get) {
-        String o = "";
-        for (T a : i) o += get.apply(a) + ", ";
-        return "{" + o.substring(0, o.length() - 2) + "}";
-    }
+    // private static <T> String list2String(List<T> i, Function<T, String> stringify) {
+    //     String o = "";
+    //     for (T a : i) o += stringify.apply(a) + ", ";
+    //     return "{" + o.substring(0, o.length() - 2) + "}";
+    // }
 
     @SubscribeEvent
     public static void onPlayerEnteringSection(PlayerEvent.EnteringSection event) {
@@ -195,7 +196,6 @@ public class EventListener {
                     }
                 }
             }
-            if (Config.GOAL.get() == Goal.DIAMONDS && player.tickCount == 0 && player.getInventory().contains(new ItemStack(Items.DIAMOND))) reachedGoal(player);
         }
     }
 
@@ -211,20 +211,21 @@ public class EventListener {
             Identifier id = event.getAdvancement().id();
             switch (Config.GOAL.get()) {
                 case Config.Goal.GAME_END -> {
-                    if (id == Identifier.withDefaultNamespace("end/kill_dragon") || id == Identifier.withDefaultNamespace("end/respawn_dragon")) reachedGoal(player);
+                    if (id.equals(Identifier.withDefaultNamespace("end/kill_dragon")) || id.equals(Identifier.withDefaultNamespace("end/respawn_dragon"))) reachedGoal(player);
                 }
                 case Config.Goal.DIAMONDS -> {
-                    if (id == Identifier.withDefaultNamespace("story/mine_diamond")) reachedGoal(player);
+                    if (id.equals(Identifier.withDefaultNamespace("story/mine_diamond"))) reachedGoal(player);
                 }
             }
         }
     }
 
     public static void reachedGoal(ServerPlayer player) {
+        Main.LOGGER.info("Player {} has completed the challenge.", player.getName().getString());
         player.connection.send(new ClientboundSetTitlesAnimationPacket(10, 70, 20));
         Config.WinText winText = Config.WIN_TEXT.get();
-        player.connection.send(new ClientboundSetSubtitleTextPacket(winText.getSecondary() == null ? Component.empty() : Component.literal("")));
-        player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(winText.getText())));
+        player.connection.send(new ClientboundSetSubtitleTextPacket(winText.getSecondary() == null ? Component.empty() : Component.literal(winText.getSecondary()).withColor(TextColor.DARK_GREEN)));
+        player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(winText.getText()).withColor(TextColor.GREEN)));
     }
 
     @SubscribeEvent

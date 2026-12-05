@@ -37,18 +37,19 @@ public class RecipeWrapper implements CraftingRecipe {
         if (!oldRecipe.matches(arg0, arg1)) return false;
         if (Config.SINGLE_CRAFTING_RECIPES.isFalse()) return true;
 
-        Main.LOGGER.info("Single Crafting twist on & checking: ");
+        /*
+        TODO:
+
+        - Somehow give crafting tables player references or something or somehow just have a better system for filtering for the right player.
+        - Fix known duplication glitch that whenever something is crafted, the items in the crafting area somehow increase and yet still return the crafted item
+        */
 
         List<? extends Player> potentialPlayers = arg1.players().stream().filter((Player p) -> {
             if (p.containerMenu instanceof CraftingMenu craftingMenu) return CraftingInput.of(craftingMenu.getGridWidth(), craftingMenu.getGridHeight(), craftingMenu.getItems().subList(1, craftingMenu.getGridHeight() * craftingMenu.getGridWidth() + 1)).equals(arg0);
             return p.inventoryMenu.getCraftSlots().asCraftInput().equals(arg0);
         }).toList();
-        if (potentialPlayers.isEmpty()) {
-            Main.LOGGER.info("Potential Players is empty.");
-            return false;
-        }
+        if (potentialPlayers.isEmpty()) return false;
         if (potentialPlayers.size() > 1) Main.LOGGER.warn("Multiple people are crafting for a single item. Choosing {}.", potentialPlayers.getFirst().getName().getString());
-        Main.LOGGER.info("Result: {}", Boolean.toString(!(potentialPlayers.getFirst().getData(EventListener.PLAYER_USED_RECIPES).contains(BuiltInRegistries.ITEM.getKey(assemble(arg0).getItem()).toString()))));
         return !(potentialPlayers.getFirst().getData(EventListener.PLAYER_USED_RECIPES).contains(BuiltInRegistries.ITEM.getKey(assemble(arg0).getItem()).toString()));
     }
 
