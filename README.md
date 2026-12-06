@@ -19,7 +19,9 @@ This fork adds:
 6. Play or test or do whatever
    
 ## WARNING:
-This mod will be very laggy; have a beefy CPU that can handle a chunk full of lily pads breaking at once.
+This mod will be very laggy; have a beefy CPU that can handle a chunk full of blocks breaking at once.
+!(https://res.cloudinary.com/drmmnimpw/image/upload/v1796542470/2026-12-05_23.31.07_p3ugxj.png)
+
 ## Available twists
 - Random Chunks
 - Single-Use Crafting Recipes
