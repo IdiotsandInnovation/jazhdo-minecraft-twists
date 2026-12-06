@@ -39,6 +39,7 @@ public final class MinecraftTwistsMorphRenderer {
         if ("off".equals(mobName)) return false;
 
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.gui.screen() != null) return false;
         ClientLevel level = minecraft.level;
         if (level == null) return false;
 

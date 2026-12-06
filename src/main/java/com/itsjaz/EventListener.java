@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import java.util.Map.Entry;
 import java.util.function.Supplier;
 
@@ -16,6 +17,7 @@ import com.google.common.collect.ImmutableSet;
 import com.mojang.serialization.Codec;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -109,8 +111,16 @@ public class EventListener {
             // Get all blocks for randomization
             List<BlockState> allPossibleBlocks = BuiltInRegistries.BLOCK.stream().filter((Block block) -> {
                 BlockState state = block.defaultBlockState();
-                return !(state.isAir() || state.hasProperty(BlockStateProperties.BED_PART) || state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF) || block instanceof BaseCoralWallFanBlock || state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty() ||
-                state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) < 0.0f || block instanceof CarpetBlock || block instanceof FallingBlock || block instanceof PressurePlateBlock);
+                return !state.isAir()
+                        && !state.hasProperty(BlockStateProperties.BED_PART)
+                        && !state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                        && !(block instanceof BaseCoralWallFanBlock)
+                        && !state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()
+                        && state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP)
+                        && state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) >= 0.0f
+                        && !(block instanceof CarpetBlock)
+                        && !(block instanceof FallingBlock)
+                        && !(block instanceof PressurePlateBlock);
             }).filter(block -> !allPossibleBlockStatesBlacklist.contains(block)).map((block -> block.defaultBlockState())).toList();
             
             allPossibleBlockStates = ImmutableSet.copyOf(allPossibleBlocks);
@@ -176,7 +186,9 @@ public class EventListener {
                 for (int z = minZ; z <= maxZ; z++) {
                     blockPos.set(x, y, z);
                     BlockState state = level.getBlockState(blockPos);
-                    if (state.isAir() || state.getDestroySpeed(level, blockPos) < 0 || !state.getFluidState().isEmpty() || state.hasBlockEntity()) continue;
+                    if (state.isAir() || state.getDestroySpeed(level, blockPos) < 0 || !state.getFluidState().isEmpty()
+                            || state.hasBlockEntity()
+                            || !state.isFaceSturdy(level, blockPos, Direction.UP)) continue;
                     level.setBlock(blockPos, block, Block.UPDATE_CLIENTS);
                 }
             }
@@ -234,21 +246,35 @@ public class EventListener {
                 }
             }
 
-            if (Config.BLOCK_TRAIL.isTrue()
-                    && previousTickPlayerLocations.containsKey(player.getName().getString())
-                    && !previousTickPlayerLocations.get(player.getName().getString()).equals(new XYZLocation(player))) {
+            XYZLocation previousLocation = previousTickPlayerLocations.get(player.getName().getString());
+            if (Config.BLOCK_TRAIL.isTrue() && previousLocation != null
+                    && !BlockPos.containing(previousLocation.x(), previousLocation.y(), previousLocation.z()).equals(player.blockPosition())) {
                 BlockState trailBlock = getRandomBlock();
                 BlockPos trailPosition = player.blockPosition().below();
-                if (trailBlock != null && player.level().getBlockState(trailPosition).isAir()) {
+                BlockState floorBlock = player.level().getBlockState(trailPosition);
+                if (trailBlock != null && player.onGround()
+                        && floorBlock.isFaceSturdy(player.level(), trailPosition, Direction.UP)
+                        && !floorBlock.hasBlockEntity()
+                        && floorBlock.getDestroySpeed(player.level(), trailPosition) >= 0.0f) {
                     player.level().setBlock(trailPosition, trailBlock, Block.UPDATE_ALL);
                 }
             }
             if (Config.FLOOR_IS_HELD_BLOCK.isTrue()) {
+                DimensionSafeBlockPos floorPosition = new DimensionSafeBlockPos(player.level().dimension(), player.blockPosition());
+                DimensionSafeBlockPos previousFloorPosition = lastFloorHeldPositions.put(player.getUUID(), floorPosition);
                 ItemStack item = player.getMainHandItem();
-                if (!item.isEmpty() && item.getItem() instanceof BlockItem blockItem) {
+                BlockPos blockBelow = player.blockPosition().below();
+                BlockState floorBlock = player.level().getBlockState(blockBelow);
+                if (!floorPosition.equals(previousFloorPosition)
+                        && player.onGround()
+                        && floorBlock.isFaceSturdy(player.level(), blockBelow, Direction.UP)
+                        && !item.isEmpty()
+                        && item.getItem() instanceof BlockItem blockItem) {
                     BlockState blockState = blockItem.getBlock().defaultBlockState();
-                    if (allPossibleBlockStates.contains(blockState)) player.level().setBlock(player.blockPosition().below(), blockState, Block.UPDATE_ALL);
+                    if (allPossibleBlockStates.contains(blockState)) player.level().setBlock(blockBelow, blockState, Block.UPDATE_ALL);
                 }
+            } else {
+                lastFloorHeldPositions.remove(player.getUUID());
             }
             if (Config.WALKING_ENCHANTS_ITEMS.isTrue() && previousTickPlayerLocations.containsKey(player.getName().getString()) && !previousTickPlayerLocations.get(player.getName().getString()).equals(new XYZLocation(player))) {
                 Inventory inv = player.getInventory();
@@ -272,6 +298,8 @@ public class EventListener {
     private static int inventoryShuffleTick;
     private static int randomItemGiftTick;
     private record DimensionSafeChunkPos(ResourceKey<Level> dimension, ChunkPos chunkPos) {}
+    private record DimensionSafeBlockPos(ResourceKey<Level> dimension, BlockPos blockPos) {}
+    private static final Map<UUID, DimensionSafeBlockPos> lastFloorHeldPositions = new HashMap<>();
     private record SavedChunk(List<PalettedContainer<BlockState>> chunks, List<CompoundTag> blockEntities) {}
     private static Map<DimensionSafeChunkPos, SavedChunk> stepOnALetterChunks = new HashMap<>();
     @SubscribeEvent 

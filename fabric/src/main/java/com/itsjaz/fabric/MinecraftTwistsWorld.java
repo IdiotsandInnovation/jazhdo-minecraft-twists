@@ -20,6 +20,7 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -58,7 +59,7 @@ public final class MinecraftTwistsWorld {
     private static int inventoryShuffleTicks;
     private static int itemGiftTicks;
     private static int letterTicks;
-    private static char currentLetter = 'A';
+    private static char currentLetter;
 
     private MinecraftTwistsWorld() {
     }
@@ -125,6 +126,7 @@ public final class MinecraftTwistsWorld {
             BlockState state = block.defaultBlockState();
             if (!state.isAir() && !state.hasBlockEntity()
                     && !state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()
+                    && state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP)
                     && state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) >= 0.0f) {
                 RANDOM_BLOCKS.add(state);
             }
@@ -138,6 +140,7 @@ public final class MinecraftTwistsWorld {
         inventoryShuffleTicks = 0;
         itemGiftTicks = 0;
         letterTicks = 0;
+        currentLetter = '\0';
     }
 
     private static void tick(MinecraftServer server) {
@@ -168,6 +171,7 @@ public final class MinecraftTwistsWorld {
             }
         } else {
             letterTicks = 0;
+            currentLetter = '\0';
         }
     }
 
@@ -198,7 +202,8 @@ public final class MinecraftTwistsWorld {
 
         BlockPos current = player.blockPosition();
         BlockPos previous = LAST_POSITIONS.put(player.getUUID(), current);
-        boolean moved = previous != null && !previous.equals(current);
+        boolean enteredDifferentBlock = previous == null || !previous.equals(current);
+        boolean moved = previous != null && enteredDifferentBlock;
         if (moved) {
             if (MinecraftTwistsConfig.get("block_trail")) {
                 placeTrailBlock(player, current.below());
@@ -208,9 +213,13 @@ public final class MinecraftTwistsWorld {
             }
         }
 
-        if (MinecraftTwistsConfig.get("floor_is_held_block")
+        BlockPos floorPosition = current.below();
+        BlockState floorState = player.level().getBlockState(floorPosition);
+        if (enteredDifferentBlock && player.onGround()
+                && MinecraftTwistsConfig.get("floor_is_held_block")
+                && floorState.isFaceSturdy(player.level(), floorPosition, Direction.UP)
                 && player.getMainHandItem().getItem() instanceof BlockItem blockItem) {
-            ((ServerLevel) player.level()).setBlock(current.below(), blockItem.getBlock().defaultBlockState(), Block.UPDATE_ALL);
+            ((ServerLevel) player.level()).setBlock(floorPosition, blockItem.getBlock().defaultBlockState(), Block.UPDATE_ALL);
         }
 
         String color = MinecraftTwistsConfig.getString("forbidden_color", "OFF").toLowerCase();
@@ -227,7 +236,8 @@ public final class MinecraftTwistsWorld {
             }
         }
 
-        if (MinecraftTwistsConfig.get("step_on_a_letter") && player.tickCount % 100 == 0) {
+        if (MinecraftTwistsConfig.get("step_on_a_letter") && currentLetter != '\0'
+                && player.tickCount % 100 == 0) {
             String blockName = BuiltInRegistries.BLOCK.getKey(player.level().getBlockState(current.below()).getBlock()).getPath();
             if (!blockName.toUpperCase().contains(String.valueOf(currentLetter))) {
                 player.hurtServer((ServerLevel) player.level(), player.damageSources().magic(), 1.0f);
@@ -269,7 +279,11 @@ public final class MinecraftTwistsWorld {
 
     private static void placeTrailBlock(ServerPlayer player, BlockPos pos) {
         ServerLevel level = (ServerLevel) player.level();
-        if (level.getBlockState(pos).isAir()) {
+        BlockState state = level.getBlockState(pos);
+        if (player.onGround()
+                && state.isFaceSturdy(level, pos, Direction.UP)
+                && !state.hasBlockEntity()
+                && state.getDestroySpeed(level, pos) >= 0.0f) {
             level.setBlock(pos, randomBlock(), Block.UPDATE_ALL);
         }
     }
@@ -285,6 +299,7 @@ public final class MinecraftTwistsWorld {
                     cursor.set(x, y, z);
                     BlockState state = level.getBlockState(cursor);
                     if (!state.isAir() && state.getFluidState().isEmpty() && !state.hasBlockEntity()
+                            && state.isFaceSturdy(level, cursor, Direction.UP)
                             && state.getDestroySpeed(level, cursor) >= 0) {
                         level.setBlock(cursor, replacement, Block.UPDATE_CLIENTS);
                     }
