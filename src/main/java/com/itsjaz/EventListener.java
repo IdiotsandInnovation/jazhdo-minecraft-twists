@@ -1,40 +1,41 @@
 package com.itsjaz;
 
-import java.awt.Color;
+import java.awt.Dimension;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
-import java.util.function.Consumer;
-import java.util.function.Function;
+import java.util.Set;
+import java.util.Map.Entry;
 import java.util.function.Supplier;
 
 import com.google.common.collect.ImmutableSet;
-import com.itsjaz.Config.Goal;
 import com.mojang.serialization.Codec;
 
-import io.netty.buffer.ByteBufConvertible;
-import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
@@ -43,27 +44,31 @@ import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseCoralWallFanBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.PressurePlateBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
-import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 @EventBusSubscriber(modid = Main.MODID)
 public class EventListener {
@@ -85,6 +90,7 @@ public class EventListener {
         }
     }
     private static HashMap<String, XYZLocation> previousTickPlayerLocations = new HashMap<>();
+    private static Map<Character, List<Block>> blocksWithChars = new HashMap();
 
     @SubscribeEvent
     public static void onServerStarting(ServerStartingEvent event) {
@@ -101,6 +107,12 @@ public class EventListener {
             }).filter(block -> !allPossibleBlockStatesBlacklist.contains(block)).map((block -> block.defaultBlockState())).toList();
             
             allPossibleBlockStates = ImmutableSet.copyOf(allPossibleBlocks);
+
+            // Also generate blocks with chars
+            for (int a = 0; a < 26; a++) {
+                char b = (char) ('A' + a);
+                blocksWithChars.put(b, BuiltInRegistries.BLOCK.stream().filter(block -> blockNameContainsStartingLetter(block.getName().getString(), b)).toList());
+            }
         }
 
         RecipeManager recipeManager = event.getServer().getRecipeManager();
@@ -117,9 +129,6 @@ public class EventListener {
             Main.LOGGER.error("Failed to replace recipes. Error: {}", ex.getMessage());
         }
     }
-
-    @SubscribeEvent 
-    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {}
 
     @SubscribeEvent 
     public static void onPlayerCraft(PlayerEvent.ItemCraftedEvent event) {
@@ -147,25 +156,31 @@ public class EventListener {
             if (Boolean.TRUE.equals(chunkAccess.getExistingDataOrNull(RANDOM_CHUNKS_DATA))) return;
             chunkAccess.setData(RANDOM_CHUNKS_DATA, true);
 
-            BlockState randomBlock = getRandomBlock();
-            MutableBlockPos blockPos = new MutableBlockPos();
+            setChunk(chunk, getRandomBlock(), level);
+        }
+    }
 
-            int minX = chunk.getMinBlockX(), minY = level.getMinY(), minZ = chunk.getMinBlockZ(), maxX = chunk.getMaxBlockX(), maxY = level.getMaxY(), maxZ = chunk.getMaxBlockZ();
-            for (int x = minX; x <= maxX; x++) {
-                for (int y = minY; y < maxY; y++) {
-                    for (int z = minZ; z <= maxZ; z++) {
-                        blockPos.set(x, y, z);
-                        BlockState state = level.getBlockState(blockPos);
-                        if (state.isAir() || state.getDestroySpeed(level, blockPos) < 0 || !state.getFluidState().isEmpty() || state.hasBlockEntity()) continue;
-                        level.setBlock(blockPos, randomBlock, Block.UPDATE_CLIENTS);
-                    }
+    private static void setChunk(ChunkPos chunk, BlockState block, ServerLevel level) {
+        MutableBlockPos blockPos = new MutableBlockPos();
+
+        int minX = chunk.getMinBlockX(), minY = level.getMinY(), minZ = chunk.getMinBlockZ(), maxX = chunk.getMaxBlockX(), maxY = level.getMaxY(), maxZ = chunk.getMaxBlockZ();
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y < maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    blockPos.set(x, y, z);
+                    BlockState state = level.getBlockState(blockPos);
+                    if (state.isAir() || state.getDestroySpeed(level, blockPos) < 0 || !state.getFluidState().isEmpty() || state.hasBlockEntity()) continue;
+                    level.setBlock(blockPos, block, Block.UPDATE_CLIENTS);
                 }
             }
         }
     }
 
     public static BlockState getRandomBlock() {
-        return (BlockState) allPossibleBlockStates.toArray()[random.nextInt(0, allPossibleBlockStates.size())];
+        return (BlockState) allPossibleBlockStates.toArray()[random.nextInt(allPossibleBlockStates.size())];
+    }
+    public static char getRandomLetter(boolean uppercase) {
+        return (char) ((uppercase ? 'A' : 'a') + random.nextInt(26));
     }
     private static <T> T getRandom(List<T> list) {
         if (list.isEmpty()) throw new IllegalArgumentException("A list has to have more than one element to be able to have a random value selected from it.");
@@ -174,7 +189,6 @@ public class EventListener {
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
-        // Check thread
         if (event.getEntity() instanceof ServerPlayer player) {
             if (Config.FLOOR_IS_HELD_BLOCK.isTrue()) {
                 ItemStack item = player.getMainHandItem();
@@ -199,10 +213,127 @@ public class EventListener {
         }
     }
 
+    private static int serverTick = 0;
+    private static boolean stepOnALetterTimer;
+    private static char stepOnALetterLetter;
+    private record DimensionSafeChunkPos(ResourceKey<Level> dimension, ChunkPos chunkPos) {}
+    private record SavedChunk(List<PalettedContainer<BlockState>> chunks, List<CompoundTag> blockEntities) {}
+    private static Map<DimensionSafeChunkPos, SavedChunk> stepOnALetterChunks = new HashMap<>();
     @SubscribeEvent 
     public static void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
         previousTickPlayerLocations = new HashMap<String, XYZLocation>();
-        for (ServerPlayer p : event.getServer().getPlayerList().getPlayers()) previousTickPlayerLocations.put(p.getName().getString(), new XYZLocation(p));
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) previousTickPlayerLocations.put(p.getName().getString(), new XYZLocation(p));
+
+        // Check tick for whether or not its been 2 minutes
+        if (Config.STEP_ON_A_LETTER.isTrue()) {
+            serverTick++;
+            if (serverTick == 2400) stepOnALetterTimer = true;
+        }
+        if (stepOnALetterTimer) {
+            int current = 15 - ((serverTick - 2400) / 20);
+            if (current > 10) {
+                if ((serverTick - 2400) % 5 == 0) {
+                    stepOnALetterLetter = getRandomLetter(true);
+                    sendServerWideTitle(server, 1, 3, 1, Component.literal(String.valueOf(stepOnALetterLetter)), Component.literal("Spinning...").withColor(TextColor.GRAY));
+                }
+            } else if (current > 0) {
+                sendServerWideTitle(server, 0, 15, 5, Component.literal(String.valueOf(stepOnALetterLetter)), Component.literal("Gone in " + Integer.toString(current) + "s").withColor(TextColor.GOLD));
+            } else if (serverTick == 2700) {
+                stepOnALetterChunks.clear();
+                Set<DimensionSafeChunkPos> chunks2Delete = new HashSet<>();
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    ChunkPos playerChunk = ChunkPos.containing(p.getOnPos());
+                    for (int z = playerChunk.z() - 2; z <= playerChunk.z() + 2; z++) for (int x = playerChunk.x() - 2; x <= playerChunk.x() + 2; x++) chunks2Delete.add(new DimensionSafeChunkPos(p.level().dimension(), new ChunkPos(x, z)));
+                    sendTitle(p, 5, 10, 30, Component.literal("Gone!"), Component.empty());
+                }
+                for (DimensionSafeChunkPos chunk : chunks2Delete) {
+                    ServerLevel level = server.getLevel(chunk.dimension());
+                    ChunkAccess chunkAccess = level.getChunk(chunk.chunkPos().x(), chunk.chunkPos().z());
+                    List<PalettedContainer<BlockState>> toStore = new ArrayList<>();
+                    for (LevelChunkSection section : chunkAccess.getSections()) toStore.add(section.getStates().copy());
+                    List<CompoundTag> entities = new ArrayList<>();
+                    LevelChunk levelChunk = level.getChunkSource().getChunk(chunk.chunkPos().x(), chunk.chunkPos().z(), false);
+                    for (BlockEntity blockEntity : levelChunk.getBlockEntities().values()) entities.add(blockEntity.saveWithFullMetadata(level.registryAccess()));
+                    stepOnALetterChunks.put(chunk, new SavedChunk(toStore, entities));
+
+                    BlockState airState = Blocks.AIR.defaultBlockState();
+                    MutableBlockPos blockPos = new MutableBlockPos();
+                    for (int i = 0; i < chunkAccess.getSectionsCount(); i++) {
+                        LevelChunkSection section = chunkAccess.getSection(i);
+                        for (int x = 0; x < 16; x++) {
+                            for (int y = 0; y < 16; y++) {
+                                for (int z = 0; z < 16; z++) {
+                                    BlockState currentBlockState = section.getBlockState(x, y, z);
+                                    if (blocksWithChars.get(stepOnALetterLetter).contains(currentBlockState.getBlock())) {
+                                        if (currentBlockState.hasBlockEntity()) {
+                                            blockPos.set(chunk.chunkPos().getBlockX(x), (chunkAccess.getSectionYFromSectionIndex(y) * 16) + y, chunk.chunkPos().getBlockZ(z));
+                                            chunkAccess.removeBlockEntity(blockPos);
+                                        }
+                                        section.setBlockState(x, y, z, airState, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    levelChunk.markUnsaved();
+
+                    for (ServerPlayer p : level.getChunkSource().chunkMap.getPlayers(chunk.chunkPos(), false)) p.connection.send(new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
+                }
+            } else if (current > -20) {
+
+            } else {
+                for (Entry<DimensionSafeChunkPos, SavedChunk> chunks : stepOnALetterChunks.entrySet()) {
+                    DimensionSafeChunkPos dimensionSafeChunkPos = chunks.getKey();
+                    ServerLevel level = server.getLevel(dimensionSafeChunkPos.dimension());
+                    ChunkPos chunkPos = dimensionSafeChunkPos.chunkPos();
+                    SavedChunk savedChunk = chunks.getValue();
+                    List<PalettedContainer<BlockState>> palettedContainerChunks = savedChunk.chunks();
+                    ChunkAccess chunkAccess = level.getChunk(chunkPos.x(), chunkPos.z());
+                    LevelChunk levelChunk = level.getChunkSource().getChunk(chunkPos.x(), chunkPos.z(), false);
+
+                    LevelChunkSection[] sections = chunkAccess.getSections();
+                    for (int i = 0; i < sections.length; i++) {
+                        LevelChunkSection section = sections[i];
+                        PalettedContainer<BlockState> palettedContainer = palettedContainerChunks.get(i);
+                        for (int x = 0; x < 16; x++) {
+                            for (int y = 0; y < 16; y++) {
+                                for (int z = 0; z < 16; z++) {
+                                    section.setBlockState(x, y, z, palettedContainer.get(x, y, z));
+                                }
+                            }
+                        }
+                    }
+
+                    for (CompoundTag tag : savedChunk.blockEntities()) {
+                        BlockPos pos = BlockEntity.getPosFromTag(chunkPos, tag);
+                        levelChunk.addAndRegisterBlockEntity(BlockEntity.loadStatic(pos, chunkAccess.getBlockState(pos), tag, level.registryAccess()));
+                    }
+
+                    for (ServerPlayer p : level.getChunkSource().chunkMap.getPlayers(chunkPos, false)) p.connection.send(new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
+                }
+
+                stepOnALetterTimer = false;
+                serverTick = 0;
+            }
+        }
+    }
+    private static boolean blockNameContainsStartingLetter(String block, char letter) {
+        String[] parts = block.split(" ");
+        for (String part : parts) if (part.charAt(0) == letter) return true;
+        return false;
+    }
+
+    @SubscribeEvent 
+    public static void onBlockPlace(BlockEvent.EntityPlaceEvent event) {
+        if (Config.PLACED_BLOCK_REPLACES_CHUNK.isTrue() && event.getEntity() instanceof ServerPlayer player) {
+            BlockState block = event.getPlacedBlock();
+            if (allPossibleBlockStates.contains(block)) {
+                BlockPos blockPos = event.getBlockSnapshot().getPos();
+                setChunk(ChunkPos.containing(blockPos), block, player.level());
+            }
+        }
     }
 
     @SubscribeEvent 
@@ -211,7 +342,7 @@ public class EventListener {
             Identifier id = event.getAdvancement().id();
             switch (Config.GOAL.get()) {
                 case Config.Goal.GAME_END -> {
-                    if (id.equals(Identifier.withDefaultNamespace("end/kill_dragon")) || id.equals(Identifier.withDefaultNamespace("end/respawn_dragon"))) reachedGoal(player);
+                    if (id.equals(Identifier.withDefaultNamespace("end/kill_dragon"))) reachedGoal(player);
                 }
                 case Config.Goal.DIAMONDS -> {
                     if (id.equals(Identifier.withDefaultNamespace("story/mine_diamond"))) reachedGoal(player);
@@ -222,21 +353,15 @@ public class EventListener {
 
     public static void reachedGoal(ServerPlayer player) {
         Main.LOGGER.info("Player {} has completed the challenge.", player.getName().getString());
-        player.connection.send(new ClientboundSetTitlesAnimationPacket(10, 70, 20));
         Config.WinText winText = Config.WIN_TEXT.get();
-        player.connection.send(new ClientboundSetSubtitleTextPacket(winText.getSecondary() == null ? Component.empty() : Component.literal(winText.getSecondary()).withColor(TextColor.DARK_GREEN)));
-        player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(winText.getText()).withColor(TextColor.GREEN)));
+        sendTitle(player, 10, 70, 20, winText.getSecondary() == null ? Component.empty() : Component.literal(winText.getSecondary()).withColor(TextColor.DARK_GREEN), Component.literal(winText.getText()).withColor(TextColor.GREEN));
     }
-
-    @SubscribeEvent
-    public static void onConfigReloading(ModConfigEvent.Reloading event) {
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-        if (server != null) {
-            server.execute(() -> {
-                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                    // main.setupPlayerForConfig(player);
-                }
-            });
-        }
+    private static void sendServerWideTitle(MinecraftServer server, int fadeIn, int stay, int fadeOut, Component title, Component subtitle) {
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) sendTitle(p, fadeIn, stay, fadeOut, title, subtitle);
+    }
+    private static void sendTitle(ServerPlayer player, int fadeIn, int stay, int fadeOut, Component title, Component subtitle) {
+        player.connection.send(new ClientboundSetTitlesAnimationPacket(fadeIn, stay, fadeOut));
+        player.connection.send(new ClientboundSetSubtitleTextPacket(subtitle));
+        player.connection.send(new ClientboundSetTitleTextPacket(title));
     }
 }
