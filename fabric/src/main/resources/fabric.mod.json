@@ -1,0 +1,34 @@
+{
+    "schemaVersion": 1,
+    "id": "minecrafttwists",
+    "version": "${version}",
+    "name": "Minecraft Twists",
+    "description": "Popular Minecraft twists and challenges.",
+    "authors": [
+        "Jazhdo",
+        "BobbyReichert"
+    ],
+    "license": "Uhh idk check with Jazhdo. https://itsjaz.com",
+    "environment": "*",
+    "mixins": [
+        "minecrafttwists.mixins.json",
+        "minecrafttwists.client.mixins.json"
+    ],
+    "entrypoints": {
+        "main": [
+            "com.itsjaz.fabric.MinecraftTwistsFabric"
+        ],
+        "client": [
+            "com.itsjaz.fabric.MinecraftTwistsFabricClient"
+        ],
+        "modmenu": [
+            "com.itsjaz.fabric.MinecraftTwistsModMenu"
+        ]
+    },
+    "depends": {
+        "fabricloader": ">=0.20.1",
+        "minecraft": "~26.3",
+        "java": ">=25",
+        "fabric-api": "*"
+    }
+}

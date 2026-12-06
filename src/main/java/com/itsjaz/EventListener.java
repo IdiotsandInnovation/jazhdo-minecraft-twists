@@ -34,8 +34,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
@@ -62,8 +65,12 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -190,6 +197,52 @@ public class EventListener {
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            double targetScale = 1.0;
+            if (Config.PLAYER_SIZE_ENABLED.isTrue()) targetScale = Config.PLAYER_SIZE.get();
+            if (Config.CAN_MORPH.isTrue()) {
+                targetScale = switch (Config.MORPH_MOB.get()) {
+                    case CHICKEN, RABBIT, CAT -> 0.55;
+                    case PIG, SHEEP, WOLF, FOX -> 0.75;
+                    case COW, ZOMBIE, SKELETON, CREEPER, SPIDER -> 1.0;
+                };
+            }
+            player.getAttribute(Attributes.SCALE).setBaseValue(targetScale);
+
+            if (Config.CANT_TOUCH_COLOR.isTrue()) {
+                String forbidden = Config.FORBIDDEN_COLOR.get().name().toLowerCase();
+                BlockState standingOn = player.level().getBlockState(player.blockPosition().below());
+                BlockState inBlock = player.level().getBlockState(player.blockPosition());
+                boolean forbiddenBlock = standingOn.getBlock().getName().getString().toLowerCase().contains(forbidden)
+                        || inBlock.getBlock().getName().getString().toLowerCase().contains(forbidden)
+                        || BuiltInRegistries.BLOCK.getKey(standingOn.getBlock()).getPath().contains(forbidden)
+                        || BuiltInRegistries.BLOCK.getKey(inBlock.getBlock()).getPath().contains(forbidden);
+                if (forbiddenBlock) {
+                    player.hurtServer((ServerLevel) player.level(), player.damageSources().magic(), 1.0f);
+                }
+            }
+
+            if (Config.CANT_CONTROL.isTrue()) {
+                switch (Config.FORBIDDEN_CONTROL.get()) {
+                    case JUMP -> {
+                        if (player.getDeltaMovement().y > 0.0) player.setDeltaMovement(player.getDeltaMovement().x, 0.0, player.getDeltaMovement().z);
+                    }
+                    case SNEAK -> player.setShiftKeyDown(false);
+                    case SPRINT -> player.setSprinting(false);
+                    case SWIM -> player.setSwimming(false);
+                    default -> {
+                    }
+                }
+            }
+
+            if (Config.BLOCK_TRAIL.isTrue()
+                    && previousTickPlayerLocations.containsKey(player.getName().getString())
+                    && !previousTickPlayerLocations.get(player.getName().getString()).equals(new XYZLocation(player))) {
+                BlockState trailBlock = getRandomBlock();
+                BlockPos trailPosition = player.blockPosition().below();
+                if (trailBlock != null && player.level().getBlockState(trailPosition).isAir()) {
+                    player.level().setBlock(trailPosition, trailBlock, Block.UPDATE_ALL);
+                }
+            }
             if (Config.FLOOR_IS_HELD_BLOCK.isTrue()) {
                 ItemStack item = player.getMainHandItem();
                 if (!item.isEmpty() && item.getItem() instanceof BlockItem blockItem) {
@@ -216,6 +269,8 @@ public class EventListener {
     private static int serverTick = 0;
     private static boolean stepOnALetterTimer;
     private static char stepOnALetterLetter;
+    private static int inventoryShuffleTick;
+    private static int randomItemGiftTick;
     private record DimensionSafeChunkPos(ResourceKey<Level> dimension, ChunkPos chunkPos) {}
     private record SavedChunk(List<PalettedContainer<BlockState>> chunks, List<CompoundTag> blockEntities) {}
     private static Map<DimensionSafeChunkPos, SavedChunk> stepOnALetterChunks = new HashMap<>();
@@ -224,6 +279,51 @@ public class EventListener {
         MinecraftServer server = event.getServer();
         previousTickPlayerLocations = new HashMap<String, XYZLocation>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) previousTickPlayerLocations.put(p.getName().getString(), new XYZLocation(p));
+
+        if (Config.INVENTORY_SHUFFLE.isTrue()) {
+            inventoryShuffleTick++;
+            if (inventoryShuffleTick >= 1800) {
+                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                    Inventory inventory = player.getInventory();
+                    List<Integer> occupiedSlots = new ArrayList<>();
+                    for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+                        if (!inventory.getItem(slot).isEmpty()) occupiedSlots.add(slot);
+                    }
+                    if (occupiedSlots.size() > 1) {
+                        for (int slot = occupiedSlots.size() - 1; slot > 0; slot--) {
+                            int swapIndex = random.nextInt(slot + 1);
+                            int first = occupiedSlots.get(slot);
+                            int second = occupiedSlots.get(swapIndex);
+                            ItemStack firstItem = inventory.getItem(first).copy();
+                            ItemStack secondItem = inventory.getItem(second).copy();
+                            inventory.setItem(first, secondItem);
+                            inventory.setItem(second, firstItem);
+                        }
+                    }
+                }
+                inventoryShuffleTick = 0;
+            }
+        } else {
+            inventoryShuffleTick = 0;
+        }
+
+        if (Config.RANDOM_ITEM_GIFT.isTrue()) {
+            randomItemGiftTick++;
+            if (randomItemGiftTick >= 1200) {
+                List<net.minecraft.world.item.Item> availableItems = BuiltInRegistries.ITEM.stream()
+                        .filter(item -> item != Items.AIR)
+                        .toList();
+                if (!availableItems.isEmpty()) {
+                    for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                        net.minecraft.world.item.Item item = getRandom(availableItems);
+                        player.addItem(new ItemStack(item));
+                    }
+                }
+                randomItemGiftTick = 0;
+            }
+        } else {
+            randomItemGiftTick = 0;
+        }
 
         // Check tick for whether or not its been 2 minutes
         if (Config.STEP_ON_A_LETTER.isTrue()) {
@@ -323,6 +423,48 @@ public class EventListener {
         String[] parts = block.split(" ");
         for (String part : parts) if (part.charAt(0) == letter) return true;
         return false;
+    }
+
+    @SubscribeEvent
+    public static void onAttackEntity(AttackEntityEvent event) {
+        if (Config.CANT_CONTROL.isTrue() && Config.FORBIDDEN_CONTROL.get() == Config.ForbiddenControl.ATTACK) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerInteract(PlayerInteractEvent.RightClickBlock event) {
+        if (Config.CANT_CONTROL.isTrue() && Config.FORBIDDEN_CONTROL.get() == Config.ForbiddenControl.USE) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerInteractItem(PlayerInteractEvent.RightClickItem event) {
+        if (Config.CANT_CONTROL.isTrue() && Config.FORBIDDEN_CONTROL.get() == Config.ForbiddenControl.USE) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onItemToss(ItemTossEvent event) {
+        if (Config.CANT_CONTROL.isTrue() && Config.FORBIDDEN_CONTROL.get() == Config.ForbiddenControl.DROP) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onBlockBreak(BreakBlockEvent event) {
+        if (!Config.RANDOM_DROPS.isTrue() || !(event.getPlayer() instanceof ServerPlayer) || !(event.getLevel() instanceof ServerLevel level)) return;
+
+        List<net.minecraft.world.item.Item> availableItems = BuiltInRegistries.ITEM.stream()
+                .filter(item -> item != Items.AIR)
+                .toList();
+        if (availableItems.isEmpty()) return;
+
+        BlockPos pos = event.getPos();
+        ItemStack stack = new ItemStack(getRandom(availableItems), 1);
+        level.addFreshEntity(new ItemEntity(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, stack));
     }
 
     @SubscribeEvent 

@@ -33,10 +33,10 @@ displayName="${mod_name}" #mandatory
 #logoFile="examplemod.png" #optional
 
 # A text field displayed in the mod UI
-credits="Jazhdo" #optional
+credits="Jazhdo & BobbyReichert" #optional
 
 # The authors of the mod, displayed in the mod UI (optional)
-authors="Jazhdo"
+authors="Jazhdo, BobbyReichert"
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
