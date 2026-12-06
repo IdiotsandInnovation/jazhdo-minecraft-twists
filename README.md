@@ -36,6 +36,7 @@ This mod will be very laggy; have a beefy CPU that can handle a chunk full of bl
 - Can't Touch the Color
 - Player Size
 - Can Morph into Mobs
+- Morph into Mobs I Kill (last living mob killed)
 - Can't Use a Control
 - Random Drops
 

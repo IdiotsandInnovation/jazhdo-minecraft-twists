@@ -18,6 +18,7 @@ public final class MinecraftTwistsConfig {
         "block_trail",
         "inventory_shuffle",
         "random_item_gift",
+        "morph_into_killed",
         "random_drops"
     };
 

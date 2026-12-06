@@ -59,6 +59,7 @@ public class Config {
     public static final ModConfigSpec.BooleanValue PLAYER_SIZE_ENABLED = BUILDER.translation("minecrafttwists.configuration.twists.player_size_enabled").define("player_size_enabled", false);
     public static final ModConfigSpec.DoubleValue PLAYER_SIZE = BUILDER.translation("minecrafttwists.configuration.twists.player_size").defineInRange("player_size", 1.0, 0.25, 4.0);
     public static final ModConfigSpec.BooleanValue CAN_MORPH = BUILDER.translation("minecrafttwists.configuration.twists.can_morph").define("can_morph", false);
+    public static final ModConfigSpec.BooleanValue MORPH_INTO_KILLED = BUILDER.translation("minecrafttwists.configuration.twists.morph_into_killed").define("morph_into_killed", false);
     public static final ModConfigSpec.ConfigValue<MorphMob> MORPH_MOB = BUILDER.translation("minecrafttwists.configuration.twists.morph_mob").defineEnum("morph_mob", MorphMob.PIG);
     public static final ModConfigSpec.BooleanValue CANT_CONTROL = BUILDER.translation("minecrafttwists.configuration.twists.cant_control").define("cant_control", false);
     public static final ModConfigSpec.ConfigValue<ForbiddenControl> FORBIDDEN_CONTROL = BUILDER.translation("minecrafttwists.configuration.twists.forbidden_control").defineEnum("forbidden_control", ForbiddenControl.JUMP);

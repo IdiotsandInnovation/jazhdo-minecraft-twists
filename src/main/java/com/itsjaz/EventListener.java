@@ -22,6 +22,17 @@ import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
@@ -71,6 +82,7 @@ import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
@@ -88,6 +100,22 @@ public class EventListener {
         "player_used_recipes",
         () -> AttachmentType.builder(() -> (List<String>) new ArrayList<String>()).serialize(Codec.list(Codec.STRING).fieldOf("player_used_recipes")).sync(ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list())).build()
     );
+    private static final Supplier<AttachmentType<String>> LAST_KILLED_MOB = ATTACHMENT_TYPES.register(
+        "last_killed_mob",
+        () -> AttachmentType.builder(() -> "").serialize(Codec.STRING.fieldOf("last_killed_mob")).sync(ByteBufCodecs.STRING_UTF8).copyOnDeath().build()
+    );
+    private static final List<MorphAttribute> MORPH_ATTRIBUTES = List.of(
+            morphAttribute(Attributes.MAX_HEALTH, "morph_max_health"),
+            morphAttribute(Attributes.MOVEMENT_SPEED, "morph_movement_speed"),
+            morphAttribute(Attributes.JUMP_STRENGTH, "morph_jump_strength"),
+            morphAttribute(Attributes.STEP_HEIGHT, "morph_step_height"),
+            morphAttribute(Attributes.SAFE_FALL_DISTANCE, "morph_safe_fall_distance"),
+            morphAttribute(Attributes.WATER_MOVEMENT_EFFICIENCY, "morph_water_movement"),
+            morphAttribute(Attributes.BURNING_TIME, "morph_burning_time"),
+            morphAttribute(Attributes.ATTACK_DAMAGE, "morph_attack_damage"),
+            morphAttribute(Attributes.ATTACK_KNOCKBACK, "morph_attack_knockback"),
+            morphAttribute(Attributes.KNOCKBACK_RESISTANCE, "morph_knockback_resistance"));
+    private static final Map<String, MorphProfile> MORPH_PROFILES = new HashMap<>();
     private static boolean randomChunksBlocksGenerated = false;
     private static ImmutableSet<BlockState> allPossibleBlockStates;
     private static final ImmutableSet<Block> allPossibleBlockStatesBlacklist = ImmutableSet.of(Blocks.SPAWNER, Blocks.LADDER, Blocks.SMALL_AMETHYST_BUD, Blocks.SNOW, Blocks.LILY_PAD, Blocks.MEDIUM_AMETHYST_BUD, Blocks.LARGE_AMETHYST_BUD, Blocks.AMETHYST_CLUSTER, Blocks.CHORUS_FLOWER,
@@ -104,6 +132,7 @@ public class EventListener {
     @SubscribeEvent
     public static void onServerStarting(ServerStartingEvent event) {
         Main.LOGGER.info("HELLO from server starting");
+        MORPH_PROFILES.clear();
 
         if (!randomChunksBlocksGenerated) {
             randomChunksBlocksGenerated = true;
@@ -177,6 +206,15 @@ public class EventListener {
         }
     }
 
+    @SubscribeEvent
+    public static void onLivingDeath(LivingDeathEvent event) {
+        if (Config.MORPH_INTO_KILLED.isFalse()
+                || !(event.getEntity() instanceof Mob mob)
+                || !(event.getSource().getEntity() instanceof ServerPlayer killer)) return;
+
+        killer.setData(LAST_KILLED_MOB.get(), BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString());
+    }
+
     private static void setChunk(ChunkPos chunk, BlockState block, ServerLevel level) {
         MutableBlockPos blockPos = new MutableBlockPos();
 
@@ -209,16 +247,18 @@ public class EventListener {
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            double targetScale = 1.0;
-            if (Config.PLAYER_SIZE_ENABLED.isTrue()) targetScale = Config.PLAYER_SIZE.get();
-            if (Config.CAN_MORPH.isTrue()) {
-                targetScale = switch (Config.MORPH_MOB.get()) {
-                    case CHICKEN, RABBIT, CAT -> 0.55;
-                    case PIG, SHEEP, WOLF, FOX -> 0.75;
-                    case COW, ZOMBIE, SKELETON, CREEPER, SPIDER -> 1.0;
-                };
+            String killedMob = player.getData(LAST_KILLED_MOB.get());
+            if (Config.MORPH_INTO_KILLED.isFalse() && !killedMob.isEmpty()) {
+                player.setData(LAST_KILLED_MOB.get(), "");
+                killedMob = "";
             }
-            player.getAttribute(Attributes.SCALE).setBaseValue(targetScale);
+            String morphId = !killedMob.isEmpty()
+                    ? killedMob
+                    : Config.CAN_MORPH.isTrue()
+                            ? Identifier.withDefaultNamespace(Config.MORPH_MOB.get().name().toLowerCase(java.util.Locale.ROOT)).toString()
+                            : "";
+            double fallbackScale = Config.PLAYER_SIZE_ENABLED.isTrue() ? Config.PLAYER_SIZE.get() : 1.0;
+            applyMorphProperties(player, morphId, fallbackScale);
 
             if (Config.CANT_TOUCH_COLOR.isTrue()) {
                 String forbidden = Config.FORBIDDEN_COLOR.get().name().toLowerCase();
@@ -292,6 +332,89 @@ public class EventListener {
         }
     }
 
+    private static MorphAttribute morphAttribute(Holder<Attribute> attribute, String name) {
+        return new MorphAttribute(attribute, Identifier.fromNamespaceAndPath(Main.MODID, name));
+    }
+
+    private static void applyMorphProperties(ServerPlayer player, String morphId, double fallbackScale) {
+        MorphProfile profile = morphId.isEmpty()
+                ? null
+                : MORPH_PROFILES.computeIfAbsent(morphId, id -> createMorphProfile(player, id));
+
+        for (MorphAttribute morphAttribute : MORPH_ATTRIBUTES) {
+            AttributeInstance playerAttribute = player.getAttribute(morphAttribute.attribute());
+            if (playerAttribute == null) continue;
+
+            Double targetValue = profile == null ? null : profile.attributes().get(morphAttribute.attribute());
+            if (targetValue == null) {
+                playerAttribute.removeModifier(morphAttribute.modifierId());
+                continue;
+            }
+
+            double modifierValue = targetValue - playerAttribute.getBaseValue();
+            if (Math.abs(modifierValue) < 1.0e-6) {
+                playerAttribute.removeModifier(morphAttribute.modifierId());
+            } else {
+                AttributeModifier existing = playerAttribute.getModifier(morphAttribute.modifierId());
+                if (existing == null
+                        || existing.operation() != AttributeModifier.Operation.ADD_VALUE
+                        || Math.abs(existing.amount() - modifierValue) >= 1.0e-6) {
+                    playerAttribute.addOrUpdateTransientModifier(new AttributeModifier(
+                            morphAttribute.modifierId(), modifierValue, AttributeModifier.Operation.ADD_VALUE));
+                }
+            }
+        }
+
+        AttributeInstance scaleAttribute = player.getAttribute(Attributes.SCALE);
+        if (scaleAttribute != null) {
+            double targetScale = profile == null ? fallbackScale : profile.scale();
+            if (Math.abs(scaleAttribute.getBaseValue() - targetScale) >= 1.0e-6) {
+                scaleAttribute.setBaseValue(targetScale);
+            }
+        }
+
+        if (profile != null) {
+            if (profile.fireImmune()) {
+                refreshMorphEffect(player, MobEffects.FIRE_RESISTANCE);
+            }
+            if (profile.canBreatheUnderwater()) {
+                refreshMorphEffect(player, MobEffects.WATER_BREATHING);
+            }
+            player.setHealth(Math.min(player.getHealth(), player.getMaxHealth()));
+        }
+    }
+
+    private static void refreshMorphEffect(ServerPlayer player, Holder<MobEffect> effect) {
+        MobEffectInstance current = player.getEffect(effect);
+        if (current == null || current.getDuration() <= 20) {
+            player.addEffect(new MobEffectInstance(effect, 40, 0, true, false, false));
+        }
+    }
+
+    private static MorphProfile createMorphProfile(ServerPlayer player, String morphId) {
+        Identifier identifier = Identifier.tryParse(morphId);
+        if (identifier == null) return null;
+
+        EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(identifier).orElse(null);
+        if (type == null) return null;
+
+        Entity entity = type.create(player.level(), EntitySpawnReason.LOAD);
+        if (!(entity instanceof LivingEntity living)) return null;
+
+        Map<Holder<Attribute>, Double> attributes = new HashMap<>();
+        for (MorphAttribute morphAttribute : MORPH_ATTRIBUTES) {
+            AttributeInstance instance = living.getAttribute(morphAttribute.attribute());
+            if (instance != null) attributes.put(morphAttribute.attribute(), instance.getValue());
+        }
+
+        boolean canBreatheUnderwater = living instanceof Mob mob && mob.canBreatheUnderwater();
+        return new MorphProfile(
+                Map.copyOf(attributes),
+                living.getBbHeight() / 1.8,
+                living.fireImmune(),
+                canBreatheUnderwater);
+    }
+
     private static int serverTick = 0;
     private static boolean stepOnALetterTimer;
     private static char stepOnALetterLetter;
@@ -299,6 +422,12 @@ public class EventListener {
     private static int randomItemGiftTick;
     private record DimensionSafeChunkPos(ResourceKey<Level> dimension, ChunkPos chunkPos) {}
     private record DimensionSafeBlockPos(ResourceKey<Level> dimension, BlockPos blockPos) {}
+    private record MorphAttribute(Holder<Attribute> attribute, Identifier modifierId) {}
+    private record MorphProfile(
+            Map<Holder<Attribute>, Double> attributes,
+            double scale,
+            boolean fireImmune,
+            boolean canBreatheUnderwater) {}
     private static final Map<UUID, DimensionSafeBlockPos> lastFloorHeldPositions = new HashMap<>();
     private record SavedChunk(List<PalettedContainer<BlockState>> chunks, List<CompoundTag> blockEntities) {}
     private static Map<DimensionSafeChunkPos, SavedChunk> stepOnALetterChunks = new HashMap<>();

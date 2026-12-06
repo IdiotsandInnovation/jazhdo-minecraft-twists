@@ -11,7 +11,9 @@ import java.util.UUID;
 
 import com.mojang.serialization.Codec;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
@@ -24,11 +26,23 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -56,6 +70,25 @@ public final class MinecraftTwistsWorld {
             .persistent(Codec.list(Codec.STRING))
             .copyOnDeath()
             .buildAndRegister(Identifier.fromNamespaceAndPath("minecrafttwists", "used_crafting_recipes"));
+    private static final AttachmentType<String> LAST_KILLED_MOB = AttachmentRegistry
+            .<String>builder()
+            .initializer(() -> "")
+            .persistent(Codec.STRING)
+            .syncWith(ByteBufCodecs.STRING_UTF8, AttachmentSyncPredicate.all())
+            .copyOnDeath()
+            .buildAndRegister(Identifier.fromNamespaceAndPath("minecrafttwists", "last_killed_mob"));
+    private static final List<MorphAttribute> MORPH_ATTRIBUTES = List.of(
+            morphAttribute(Attributes.MAX_HEALTH, "morph_max_health"),
+            morphAttribute(Attributes.MOVEMENT_SPEED, "morph_movement_speed"),
+            morphAttribute(Attributes.JUMP_STRENGTH, "morph_jump_strength"),
+            morphAttribute(Attributes.STEP_HEIGHT, "morph_step_height"),
+            morphAttribute(Attributes.SAFE_FALL_DISTANCE, "morph_safe_fall_distance"),
+            morphAttribute(Attributes.WATER_MOVEMENT_EFFICIENCY, "morph_water_movement"),
+            morphAttribute(Attributes.BURNING_TIME, "morph_burning_time"),
+            morphAttribute(Attributes.ATTACK_DAMAGE, "morph_attack_damage"),
+            morphAttribute(Attributes.ATTACK_KNOCKBACK, "morph_attack_knockback"),
+            morphAttribute(Attributes.KNOCKBACK_RESISTANCE, "morph_knockback_resistance"));
+    private static final Map<String, MorphProfile> MORPH_PROFILES = new HashMap<>();
     private static int inventoryShuffleTicks;
     private static int itemGiftTicks;
     private static int letterTicks;
@@ -66,8 +99,18 @@ public final class MinecraftTwistsWorld {
 
     static void register() {
         ServerLifecycleEvents.SERVER_STARTED.register(MinecraftTwistsWorld::loadRegistries);
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> reset());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            reset();
+            MORPH_PROFILES.clear();
+        });
         ServerTickEvents.END_SERVER_TICK.register(MinecraftTwistsWorld::tick);
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (MinecraftTwistsConfig.get("morph_into_killed")
+                    && entity instanceof Mob
+                    && source.getEntity() instanceof ServerPlayer killer) {
+                killer.setAttached(LAST_KILLED_MOB, BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
+            }
+        });
 
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (player instanceof ServerPlayer serverPlayer) {
@@ -105,6 +148,10 @@ public final class MinecraftTwistsWorld {
 
     public static boolean singleUseCraftingEnabled() {
         return MinecraftTwistsConfig.get("single_crafting_recipes");
+    }
+
+    public static String getLastKilledMob(Entity entity) {
+        return entity.getAttachedOrElse(LAST_KILLED_MOB, "");
     }
 
     public static boolean hasUsedRecipe(ServerPlayer player, String recipeId) {
@@ -177,15 +224,18 @@ public final class MinecraftTwistsWorld {
 
     private static void tickPlayer(ServerPlayer player) {
         String morph = MinecraftTwistsConfig.getString("morph_mob", "OFF");
-        double scale = MinecraftTwistsConfig.getDouble("player_size", -1.0);
-        if (!"OFF".equals(morph)) {
-            scale = switch (morph) {
-                case "CHICKEN", "RABBIT", "CAT" -> 0.55;
-                case "PIG", "SHEEP", "WOLF", "FOX" -> 0.75;
-                default -> 1.0;
-            };
+        boolean morphIntoKilled = MinecraftTwistsConfig.get("morph_into_killed");
+        String killedMob = player.getAttachedOrElse(LAST_KILLED_MOB, "");
+        if (!morphIntoKilled && !killedMob.isEmpty()) {
+            player.setAttached(LAST_KILLED_MOB, "");
+            killedMob = "";
         }
-        player.getAttribute(Attributes.SCALE).setBaseValue(scale > 0 ? scale : 1.0);
+        String morphId = !killedMob.isEmpty()
+                ? killedMob
+                : "OFF".equalsIgnoreCase(morph)
+                        ? ""
+                        : Identifier.withDefaultNamespace(morph.toLowerCase(java.util.Locale.ROOT)).toString();
+        applyMorphProperties(player, morphId, MinecraftTwistsConfig.getDouble("player_size", -1.0));
 
         String control = MinecraftTwistsConfig.getString("forbidden_control", "OFF");
         switch (control) {
@@ -194,6 +244,7 @@ public final class MinecraftTwistsWorld {
                     player.setDeltaMovement(player.getDeltaMovement().x, 0, player.getDeltaMovement().z);
                 }
             }
+
             case "SNEAK" -> player.setShiftKeyDown(false);
             case "SPRINT" -> player.setSprinting(false);
             case "SWIM" -> player.setSwimming(false);
@@ -243,6 +294,91 @@ public final class MinecraftTwistsWorld {
                 player.hurtServer((ServerLevel) player.level(), player.damageSources().magic(), 1.0f);
             }
         }
+    }
+
+    private static MorphAttribute morphAttribute(Holder<Attribute> attribute, String name) {
+        return new MorphAttribute(attribute, Identifier.fromNamespaceAndPath("minecrafttwists", name));
+    }
+
+    private static void applyMorphProperties(ServerPlayer player, String morphId, double fallbackScale) {
+        MorphProfile profile = morphId.isEmpty()
+                ? null
+                : MORPH_PROFILES.computeIfAbsent(morphId, id -> createMorphProfile(player, id));
+
+        for (MorphAttribute morphAttribute : MORPH_ATTRIBUTES) {
+            AttributeInstance playerAttribute = player.getAttribute(morphAttribute.attribute());
+            if (playerAttribute == null) continue;
+
+            Double targetValue = profile == null ? null : profile.attributes().get(morphAttribute.attribute());
+            if (targetValue == null) {
+                playerAttribute.removeModifier(morphAttribute.modifierId());
+                continue;
+            }
+
+            double modifierValue = targetValue - playerAttribute.getBaseValue();
+            if (Math.abs(modifierValue) < 1.0e-6) {
+                playerAttribute.removeModifier(morphAttribute.modifierId());
+            } else {
+                AttributeModifier existing = playerAttribute.getModifier(morphAttribute.modifierId());
+                if (existing == null
+                        || existing.operation() != AttributeModifier.Operation.ADD_VALUE
+                        || Math.abs(existing.amount() - modifierValue) >= 1.0e-6) {
+                    playerAttribute.addOrUpdateTransientModifier(new AttributeModifier(
+                            morphAttribute.modifierId(), modifierValue, AttributeModifier.Operation.ADD_VALUE));
+                }
+            }
+        }
+
+        AttributeInstance scaleAttribute = player.getAttribute(Attributes.SCALE);
+        if (scaleAttribute != null) {
+            double targetScale = profile == null
+                    ? (fallbackScale > 0.0 ? fallbackScale : 1.0)
+                    : profile.scale();
+            if (Math.abs(scaleAttribute.getBaseValue() - targetScale) >= 1.0e-6) {
+                scaleAttribute.setBaseValue(targetScale);
+            }
+        }
+
+        if (profile != null) {
+            if (profile.fireImmune()) {
+                refreshMorphEffect(player, MobEffects.FIRE_RESISTANCE);
+            }
+            if (profile.canBreatheUnderwater()) {
+                refreshMorphEffect(player, MobEffects.WATER_BREATHING);
+            }
+            player.setHealth(Math.min(player.getHealth(), player.getMaxHealth()));
+        }
+    }
+
+    private static void refreshMorphEffect(ServerPlayer player, Holder<MobEffect> effect) {
+        MobEffectInstance current = player.getEffect(effect);
+        if (current == null || current.getDuration() <= 20) {
+            player.addEffect(new MobEffectInstance(effect, 40, 0, true, false, false));
+        }
+    }
+
+    private static MorphProfile createMorphProfile(ServerPlayer player, String morphId) {
+        Identifier identifier = Identifier.tryParse(morphId);
+        if (identifier == null) return null;
+
+        EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(identifier).orElse(null);
+        if (type == null) return null;
+
+        Entity entity = type.create(player.level(), EntitySpawnReason.LOAD);
+        if (!(entity instanceof LivingEntity living)) return null;
+
+        Map<Holder<Attribute>, Double> attributes = new HashMap<>();
+        for (MorphAttribute morphAttribute : MORPH_ATTRIBUTES) {
+            AttributeInstance instance = living.getAttribute(morphAttribute.attribute());
+            if (instance != null) attributes.put(morphAttribute.attribute(), instance.getValue());
+        }
+
+        boolean canBreatheUnderwater = living instanceof Mob mob && mob.canBreatheUnderwater();
+        return new MorphProfile(
+                Map.copyOf(attributes),
+                living.getBbHeight() / 1.8,
+                living.fireImmune(),
+                canBreatheUnderwater);
     }
 
     private static void shuffleInventory(ServerPlayer player) {
@@ -325,4 +461,11 @@ public final class MinecraftTwistsWorld {
         if (RANDOM_ITEMS.isEmpty()) return Items.DIRT;
         return RANDOM_ITEMS.get(RANDOM.nextInt(RANDOM_ITEMS.size()));
     }
+
+    private record MorphAttribute(Holder<Attribute> attribute, Identifier modifierId) {}
+    private record MorphProfile(
+            Map<Holder<Attribute>, Double> attributes,
+            double scale,
+            boolean fireImmune,
+            boolean canBreatheUnderwater) {}
 }

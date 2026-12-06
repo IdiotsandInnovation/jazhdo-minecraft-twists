@@ -131,6 +131,7 @@ public final class MinecraftTwistsConfigScreen extends Screen {
             case "block_trail" -> "Random Block Trail";
             case "inventory_shuffle" -> "Inventory Shuffle";
             case "random_item_gift" -> "Random Item Gifts";
+            case "morph_into_killed" -> "Morph into Mobs I Kill";
             case "cant_touch_color" -> "Can't Touch the Color";
             case "player_size_enabled" -> "Player Size";
             case "can_morph" -> "Can Morph into Mobs";

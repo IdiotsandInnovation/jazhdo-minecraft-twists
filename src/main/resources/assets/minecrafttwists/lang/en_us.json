@@ -29,6 +29,8 @@
     "minecrafttwists.configuration.twists.player_size.tooltip": "Player scale from 0.25x to 4x",
     "minecrafttwists.configuration.twists.can_morph": "Can Morph into Mobs",
     "minecrafttwists.configuration.twists.can_morph.tooltip": "Players take the size and appearance identity of a selected mob",
+    "minecrafttwists.configuration.twists.morph_into_killed": "Morph into Mobs I Kill",
+    "minecrafttwists.configuration.twists.morph_into_killed.tooltip": "Morph into the last living mob you kill",
     "minecrafttwists.configuration.twists.morph_mob": "Morph Mob",
     "minecrafttwists.configuration.twists.morph_mob.tooltip": "The mob form assigned to players",
     "minecrafttwists.configuration.twists.cant_control": "Can't Use a Control",
