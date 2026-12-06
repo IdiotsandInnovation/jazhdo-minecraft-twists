@@ -21,7 +21,7 @@ This fork adds:
 ## WARNING:
 This mod will be very laggy; have a beefy CPU that can handle a chunk full of blocks breaking at once.
 <img src="https://res.cloudinary.com/drmmnimpw/image/upload/v1796542470/2026-12-05_23.31.07_p3ugxj.png" alt="Screenshot of 1fps lag w/chunk full of broken pots" width="1000">
-
+### I do NOT recommend turning on more than 1 twist at a time for the sake of your computer (and sanity)
 
 ## Available twists
 - Random Chunks
@@ -44,9 +44,9 @@ This mod will be very laggy; have a beefy CPU that can handle a chunk full of bl
 Run the command ```./gradlew build```
 
 ## Requirements
-
 - A working internet connection
 - Minecraft Java Edition 26.3 w/ NeoForge or Fabric 26.3
+- For Fabric users: Latest Fabric API, ModMenu
 
 ## Credits
 
