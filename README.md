@@ -20,7 +20,8 @@ This fork adds:
    
 ## WARNING:
 This mod will be very laggy; have a beefy CPU that can handle a chunk full of blocks breaking at once.
-!(https://res.cloudinary.com/drmmnimpw/image/upload/v1796542470/2026-12-05_23.31.07_p3ugxj.png)
+<img src="https://res.cloudinary.com/drmmnimpw/image/upload/v1796542470/2026-12-05_23.31.07_p3ugxj.png" alt="Screenshot of 1fps lag w/chunk full of broken pots" width="300">
+
 
 ## Available twists
 - Random Chunks
