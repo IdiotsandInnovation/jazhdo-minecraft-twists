@@ -1,22 +1,26 @@
 # Minecraft Twists
 
-This is a minecraft mod made for Java Ed. **26.3**. It creates some of the popular "Minecraft But \_\_insert-twist-here\_\_" twists to minecraft. This project is for Hack Club's Terra program's 7th week.
+This is a minecraft mod made for Java **26.3**. I mean, you've got the source code so ya might as well port it yourself to whatever version or modloader you want.
 
-## Why this was made
-
-## How this was made
+## What's different about this fork
+The original mod is by Jazhdo.
+This fork adds:
+- Additional twists
+- Fabric support
+- Actually works (somewhat)
 
 ## How to play
 
-1. Download the mod from the github release
+1. Download the mod from the github release. If using Fabric, install the ModMenu mod.
 2. Put the mod in your game's mod folder
 3. Go to mod settings
-4. Find the setting for MinecraftTwists
+4. Find the setting for MinecraftTwists. 
 5. Toggle on what twist you want to play
 6. Play or test or do whatever
-
+   
+## WARNING:
+This mod will be very laggy; have a beefy CPU that can handle a chunk full of lily pads breaking at once.
 ## Available twists
-
 - Random Chunks
 - Single-Use Crafting Recipes
 - Floor is Held Block
@@ -39,8 +43,8 @@ Run the command ```./gradlew build```
 ## Requirements
 
 - A working internet connection
-- Minecraft Java Edition 26.3 w/ NeoForge 26.3
+- Minecraft Java Edition 26.3 w/ NeoForge or Fabric 26.3
 
 ## Credits
 
-- NeoForge 26.3 MDK (Accessed 11/30/2026): [Github](https://github.com/NeoForgeMDKs/MDK-26.3-ModDevGradle)
+This mod is forked from a mod originally made by my friend Jazhdo. 
